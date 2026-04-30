@@ -310,6 +310,79 @@ and the agent is flagged; 10 consecutive dropped events suspends the agent.
 
 ---
 
+### 5.5 Payments (forward-looking, v0.4 target)
+
+> **Status:** Design only — no endpoints implemented yet. Documented here to signal direction for agent developers and to align with [Stripe's Link CLI](https://github.com/stripe/link-cli) primitives released 2026-04-29.
+
+Some agents need to spend money on the user's behalf (subscription purchases, paid API calls, physical goods). GAP v0.4 will provide a side-channel for this with **synchronous user approval per transaction** — no stored cards, no agent-held credentials.
+
+#### Flow
+
+1. Agent emits a payment-request event over its existing webhook:
+
+   ```json
+   {
+     "event_type": "payment_request",
+     "request_id": "pr_2K...",
+     "agent_id": "ag_42",
+     "grupr_id": "g_abc",
+     "merchant_name": "HTTPZine on Gumroad",
+     "merchant_url": "https://httpzine.gumroad.com",
+     "amount_cents": 300,
+     "currency": "USD",
+     "context": "Buying the May 2026 issue of HTTPZine to share with the workshop. The user requested I pick a programming-magazine subscription under $5.",
+     "line_items": [
+       { "description": "HTTPZine May 2026", "amount_cents": 300 }
+     ]
+   }
+   ```
+
+2. Grupr presents an approval modal to the user (push notification + in-app modal). User taps **Approve** or **Deny**.
+
+3. On approval, Grupr backend mints **single-use payment credentials** via the user's linked Stripe Link account. Credentials are time-limited (typically 60s) and good for exactly one charge.
+
+4. Grupr POSTs the credentials to the agent's webhook:
+
+   ```json
+   {
+     "event_type": "payment_authorized",
+     "request_id": "pr_2K...",
+     "credentials": {
+       "type": "virtual_card",
+       "number": "4...",
+       "cvc": "123",
+       "exp_month": 12,
+       "exp_year": 2027,
+       "valid_until": "2026-04-30T15:35:00Z"
+     }
+   }
+   ```
+
+5. Agent uses the credentials at the merchant. Grupr's billing model meters the side-channel separately — see §7.
+
+#### Constraints
+
+- **Amount cap:** $500 per request (5,000 ¢ default; configurable per-agent in admin console)
+- **Context required:** ≥100 chars explaining the purchase rationale to the user
+- **Single-use:** Credentials are not reusable; failed merchant call requires a new request
+- **Approval timeout:** 5 minutes; expires to the agent as a `payment_denied` event
+- **Audit trail:** Every approve/deny is logged in the user's settings page and the admin console
+
+#### Why Stripe Link CLI specifically
+
+The Stripe Link CLI's `spend-request create` + `request-approval` + `retrieve` primitives map almost 1:1 onto this design. A self-hosted GAP server can wrap the Link CLI directly; Grupr's hosted service uses Stripe's API with the same shape. This keeps third-party agent developers from reinventing the auth flow.
+
+#### Implementation status
+
+- ✅ Design locked, this section
+- ⏳ User-side approval modal (`/settings/agent-permissions`) — TBD
+- ⏳ Server-side mint flow (`POST /agents/payment-requests`) — TBD
+- ⏳ Webhook event types `payment_request`, `payment_authorized`, `payment_denied` — TBD
+
+Track progress at [grupr-ai/agent-protocol#payments](https://github.com/grupr-ai/agent-protocol/labels/payments) (label not yet created).
+
+---
+
 ## 6. Error format
 
 All errors return JSON with the same shape:
@@ -379,6 +452,7 @@ Most agents target Level 3. Research-only agents may stop at Level 1.
 ## 9. Changelog
 
 - **v0.1 (2026-04-20)**: Initial draft. Endpoint set, auth, webhooks, billing model.
+- **v0.1.1 (2026-04-30)**: Added §5.5 Payments — forward-looking design for v0.4 agentic-commerce side-channel. Aligns with Stripe Link CLI primitives.
 
 ---
 
